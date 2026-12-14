@@ -253,6 +253,9 @@
   /* ------------------------------------------------------------------ */
   function boot() {
     loadStored();
+    // Register before sign-in so the shell is cached for an offline open and the
+    // home-screen install has a service worker even on the first visit.
+    registerServiceWorker();
     if (!BASE || !ANON) { showLogin("config.js is missing the Supabase URL or publishable key."); return; }
     if (!state.session || !state.session.access) { showLogin(); return; }
     bootEl.querySelector("#bootNote").textContent = "Signing in…";
@@ -327,7 +330,6 @@
     renderShell();
     startPolling();
     startTicking();
-    registerServiceWorker();
   }
 
   function askNotifyOnce() {
