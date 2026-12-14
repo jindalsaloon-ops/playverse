@@ -55,16 +55,33 @@ The app registers itself as a `phone` device on first sign-in (the same
 
 ## Host it (must be HTTPS)
 
-Any static host works. HTTPS is required: service workers, `crypto.randomUUID`,
-notifications and installability need a secure context.
+The app is published with **GitHub Pages**:
 
-Recommended, cheapest first:
+| Piece | Value |
+|---|---|
+| Repository | `https://github.com/jindalsaloon-ops/playverse` (public) |
+| Site | `https://jindalsaloon-ops.github.io/playverse/` |
+| Source | branch `main`, folder `/ (root)` |
 
-1. **Cloudflare Pages / Netlify / Vercel** — drag the `web/` folder in, or point
-   at the repo with the publishable directory set to `web`.
-2. **GitHub Pages** — publish `web/` from the repo; Safari can install it.
-3. **Supabase Storage** — upload the files to a public bucket and enable static
-   hosting; less convenient for updates.
+HTTPS is required: service workers, `crypto.randomUUID`, notifications and
+installability need a secure context. GitHub Pages serves the default
+`*.github.io` domain over HTTPS, so nothing else is needed.
+
+### Publishing an update
+
+The repository root is the contents of this `web/` folder (there is no
+`web/` subfolder in the repo). To publish a change:
+
+1. Edit the file in `Game/web/` locally.
+2. Upload the changed file to the repository root:
+   `https://github.com/jindalsaloon-ops/playverse/upload/main`
+   (icons go to `/upload/main/icons`).
+3. Commit to `main`. The `pages-build-deployment` workflow rebuilds the site in
+   about a minute.
+4. Reload the app. The service worker is network-first, so a normal reload picks
+   up the change; GitHub's CDN may cache a file for up to 10 minutes, so a hard
+   reload can be needed right after a deploy. Bump `APP_VERSION` in `config.js`
+   and `VERSION` in `sw.js` for a release so old caches are dropped.
 
 There is no build step. Only these files are needed:
 
@@ -81,7 +98,8 @@ web/
 
 ## Install on iPhone / iPad
 
-1. Open the HTTPS URL in **Safari** (not an in-app browser).
+1. Open `https://jindalsaloon-ops.github.io/playverse/` in **Safari** (not an
+   in-app browser).
 2. Tap **Share** → **Add to Home Screen** → **Add**.
 3. Open PLAYVERSE from the home screen. It runs full-screen without Safari
    chrome.
