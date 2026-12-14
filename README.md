@@ -110,8 +110,10 @@ web/
 
 The service worker is network-first for the app shell, so a normal reload picks
 up the new build. Bump `APP_VERSION` (in `config.js`) and the `VERSION` constant
-(in `sw.js`) when you publish, so old caches are cleared on activation. This
-deployment is **web-1.1.0 / pv-web-1.1.0**.
+(in `sw.js`) when you publish, so old caches are cleared on activation. The asset
+links in `index.html` carry a `?v=` stamp; raise it together with the version to
+bypass the GitHub Pages CDN immediately. This deployment is
+**web-1.1.1 / pv-web-1.1.1 (assets `?v=111`)**.
 
 ## Troubleshooting
 

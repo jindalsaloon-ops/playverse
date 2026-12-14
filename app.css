@@ -21,6 +21,10 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
+/* The hidden attribute must beat component display rules (for example .boot's
+   flex layout), otherwise the boot overlay stays on top of the app. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   padding: 0;
