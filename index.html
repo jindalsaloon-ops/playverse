@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>PLAYVERSE</title>
+  <meta name="description" content="PLAYVERSE Entertainment Centre Manager" />
+  <meta name="theme-color" content="#070B26" />
+  <meta name="color-scheme" content="light dark" />
+
+  <!-- iOS home-screen app (Add to Home Screen) -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PLAYVERSE" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="icons/icon-192.png" />
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div id="boot" class="boot">
+    <img src="icons/icon-192.png" alt="PLAYVERSE" class="boot-logo" />
+    <div class="boot-name">PLAYVERSE</div>
+    <div class="boot-note" id="bootNote">Starting…</div>
+  </div>
+
+  <div id="app" hidden></div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

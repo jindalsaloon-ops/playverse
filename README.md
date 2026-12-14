@@ -1,0 +1,107 @@
+# PLAYVERSE web app (installable PWA)
+
+A second client for the **same** Supabase project as the Android app. It exists
+so an iPhone/iPad user can run PLAYVERSE from Safari and install it to the home
+screen. There is no new backend and no service-role key in the browser: it uses
+the publishable key, Supabase Auth, RLS and the existing RPCs only.
+
+## What it can do
+
+- Sign in with the owner/staff email and password.
+- Dashboard: today's collection, bookings, running/paused/waiting/expiring
+  sessions, recent bookings, refunds.
+- Sessions board with live timers and Start / Pause / Resume / End / Extend
+  (paid extension) actions.
+- New booking: customer search/create, multiple games, duration/rounds, station,
+  eligible offer, cash/UPI, discount, full payment.
+- Bookings list + booking detail, record a payment, finalize the invoice.
+- Invoices list + receipt view, browser print, archived PDF download, share text.
+- Reports by date range.
+- Catalogue: price change and active toggle (owner/admin).
+- Settings: business details and the **Auto-close expired games** switch.
+
+## What it does not do
+
+- Bluetooth thermal printing. The browser cannot drive the Android Print Host.
+  Finalize the invoice here, then print from the Android device, or use
+  **Print receipt** / **Download PDF**.
+- Background push notifications that reliably wake an iPhone. iOS supports web
+  push only for home-screen web apps, and delivery is best-effort. The app asks
+  for notification permission and shows local alerts while it is running; the
+  server-side auto-close in `20261214100000_auto_close_expired.sql` is what
+  guarantees the game actually closes even with every device asleep.
+- Offline writes. It keeps the shell cached so it opens offline, but every
+  booking/payment/timer change needs the network. The sync chip says **Offline**.
+
+## Configure
+
+`config.js` holds the project URL and the publishable key. These are
+client-visible, exactly like the values in the Android APK; RLS still protects
+all data. **Never** add the service-role key, database password or any other
+secret to this folder.
+
+```js
+window.PLAYVERSE_CONFIG = {
+  SUPABASE_URL: "https://<project-ref>.supabase.co",
+  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_...",
+  APP_VERSION: "web-1.0.0",
+  POLL_MS: 10000
+};
+```
+
+The app registers itself as a `phone` device on first sign-in (the same
+`devices` row model as Android) and sends `x-device-id` on every RPC, so
+`assert_device` and device revocation work unchanged.
+
+## Host it (must be HTTPS)
+
+Any static host works. HTTPS is required: service workers, `crypto.randomUUID`,
+notifications and installability need a secure context.
+
+Recommended, cheapest first:
+
+1. **Cloudflare Pages / Netlify / Vercel** — drag the `web/` folder in, or point
+   at the repo with the publishable directory set to `web`.
+2. **GitHub Pages** — publish `web/` from the repo; Safari can install it.
+3. **Supabase Storage** — upload the files to a public bucket and enable static
+   hosting; less convenient for updates.
+
+There is no build step. Only these files are needed:
+
+```text
+web/
+├── index.html
+├── app.css
+├── app.js
+├── config.js
+├── manifest.webmanifest
+├── sw.js
+└── icons/{icon-192,icon-512,apple-touch-icon}.png
+```
+
+## Install on iPhone / iPad
+
+1. Open the HTTPS URL in **Safari** (not an in-app browser).
+2. Tap **Share** → **Add to Home Screen** → **Add**.
+3. Open PLAYVERSE from the home screen. It runs full-screen without Safari
+   chrome.
+4. Allow notifications when asked. To refresh after an app update, just reopen
+   it; the service worker fetches the newest shell.
+
+## Updates
+
+The service worker is network-first for the app shell, so a normal reload picks
+up the new build. Bump `APP_VERSION` (and the `VERSION` constant in `sw.js`) when
+you publish, so old caches are cleared on activation.
+
+## Manual acceptance test on the iPhone
+
+1. Sign in as the owner; the dashboard shows today's numbers.
+2. Open **Sessions**, start a session, confirm the timer moves.
+3. Confirm the same session and timer appear on the Android device.
+4. Extend it; confirm the extra minutes are charged and the deadline moves.
+5. Create a booking here; confirm it appears on Android.
+6. Let a short session expire with this tab closed; within ~1 minute it should
+   read **completed** and the invoice should exist (server pg_cron).
+7. Open the invoice, **Print receipt** and **Download PDF**.
+8. Sign out; confirm RLS still blocks an account without a role.
