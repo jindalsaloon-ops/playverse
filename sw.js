@@ -2,7 +2,7 @@
  * Same-origin shell only. Supabase API/auth/storage calls are never cached,
  * because a booking or timer state must always come from the server.
  */
-const VERSION = "pv-web-1.0.0";
+const VERSION = "pv-web-1.1.0";
 const SHELL = [
   "./",
   "./index.html",

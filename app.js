@@ -15,6 +15,19 @@
   const POLL_MS = Number(CFG.POLL_MS || 10000);
 
   const LS = { session: "pv.session", device: "pv.device", lastEvent: "pv.lastEvent" };
+  // Safari with "Block All Cookies" (and some in-app browsers) throws on every
+  // localStorage access. Fall back to memory so the app still runs; only the
+  // remembered login is lost when the tab closes.
+  const mem = new Map();
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return mem.has(k) ? mem.get(k) : null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { mem.set(k, v); } },
+    del(k) { try { localStorage.removeItem(k); } catch { mem.delete(k); } },
+  };
+  function storageBlocked() {
+    try { localStorage.setItem("pv.probe", "1"); localStorage.removeItem("pv.probe"); return false; }
+    catch { return true; }
+  }
   const $ = (sel, root = document) => root.querySelector(sel);
   const appEl = $("#app");
   const bootEl = $("#boot");
@@ -115,19 +128,19 @@
   }
 
   function loadStored() {
-    try { state.session = JSON.parse(localStorage.getItem(LS.session) || "null"); } catch { state.session = null; }
-    state.deviceId = localStorage.getItem(LS.device) || null;
-    state.lastEventId = Number(localStorage.getItem(LS.lastEvent) || 0) || 0;
+    try { state.session = JSON.parse(store.get(LS.session) || "null"); } catch { state.session = null; }
+    state.deviceId = store.get(LS.device) || null;
+    state.lastEventId = Number(store.get(LS.lastEvent) || 0) || 0;
   }
   function saveSession(s) {
     state.session = s;
-    if (s) localStorage.setItem(LS.session, JSON.stringify(s));
-    else localStorage.removeItem(LS.session);
+    if (s) store.set(LS.session, JSON.stringify(s));
+    else store.del(LS.session);
   }
   function saveDevice(id) {
     state.deviceId = id;
-    if (id) localStorage.setItem(LS.device, id);
-    else localStorage.removeItem(LS.device);
+    if (id) store.set(LS.device, id);
+    else store.del(LS.device);
   }
 
   function saveSessionFromToken(json) {
@@ -258,7 +271,8 @@
     registerServiceWorker();
     if (!BASE || !ANON) { showLogin("config.js is missing the Supabase URL or publishable key."); return; }
     if (!state.session || !state.session.access) { showLogin(); return; }
-    bootEl.querySelector("#bootNote").textContent = "Signing in…";
+    const note = bootEl.querySelector("#bootNote");
+    if (note) note.textContent = "Signing in…";
     (async () => {
       try {
         await startSession();
@@ -380,7 +394,7 @@
         const newest = Number(events[events.length - 1].id || 0);
         if (newest > state.lastEventId) {
           state.lastEventId = newest;
-          localStorage.setItem(LS.lastEvent, String(newest));
+          store.set(LS.lastEvent, String(newest));
         }
       }
       state.offline = false;
@@ -1467,7 +1481,9 @@
             <div class="field"><label>Password</label><input class="input" id="loginPassword" type="password" autocomplete="current-password" required /></div>
             <button class="btn primary block big" type="submit" id="loginBtn">Sign in</button>
           </form>
-          <div class="login-foot">Use the account the owner created for you.<br/>Works on this iPhone/iPad as an installable web app.</div>
+          <div class="login-foot">Use the account the owner created for you.<br/>${storageBlocked()
+            ? "Cookies are blocked in this browser, so you will need to sign in again next time. Open the site in Safari and allow cookies."
+            : "Works on this iPhone/iPad as an installable web app."}</div>
         </div>
       </div>`;
     $("#loginForm").addEventListener("submit", async (e) => {
@@ -1498,7 +1514,7 @@
     state.board = [];
     state.dashboard = null;
     state.notified.clear();
-    localStorage.removeItem(LS.lastEvent);
+    store.del(LS.lastEvent);
     showLogin();
   }
 
@@ -1633,6 +1649,38 @@
   window.addEventListener("online", () => { state.offline = false; updateSync(); poll(); });
   window.addEventListener("offline", () => { state.offline = true; updateSync(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+  /* ------------------------------------------------------------------ */
+  /* startup safety net: never sit on "Starting…" silently               */
+  /* ------------------------------------------------------------------ */
+  function bootError(message) {
+    if (!bootEl || bootEl.hidden) return;
+    bootEl.innerHTML = `
+      <img src="icons/icon-192.png" alt="PLAYVERSE" class="boot-logo" />
+      <div class="boot-name">PLAYVERSE</div>
+      <div class="boot-note" style="max-width:330px;line-height:1.45">${esc(message)}</div>
+      <button class="btn primary" id="bootReload" style="margin-top:14px">Reload</button>`;
+    const btn = bootEl.querySelector("#bootReload");
+    if (btn) btn.addEventListener("click", () => location.reload());
+  }
+
+  window.addEventListener("error", (e) => {
+    if (!e || (!e.message && !e.error)) return;
+    bootError("Could not start: " + (e.message || "script error"));
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    const reason = e && e.reason;
+    const text = reason && (reason.message || String(reason));
+    if (!text || text.indexOf("NETWORK_ERROR") >= 0) return; // the UI handles these
+    bootError("Could not start: " + text);
+  });
+
+  setTimeout(() => {
+    if (!bootEl.hidden && appEl.hidden) {
+      bootError("Still starting — check the internet connection, then reload. " +
+        "If this is a home-screen app, open the site once in Safari first.");
+    }
+  }, 8000);
 
   boot();
 })();

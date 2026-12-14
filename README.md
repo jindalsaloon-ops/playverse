@@ -109,8 +109,22 @@ web/
 ## Updates
 
 The service worker is network-first for the app shell, so a normal reload picks
-up the new build. Bump `APP_VERSION` (and the `VERSION` constant in `sw.js`) when
-you publish, so old caches are cleared on activation.
+up the new build. Bump `APP_VERSION` (in `config.js`) and the `VERSION` constant
+(in `sw.js`) when you publish, so old caches are cleared on activation. This
+deployment is **web-1.1.0 / pv-web-1.1.0**.
+
+## Troubleshooting
+
+- **Stuck on "Starting…"**: the page now reports the real reason and offers a
+  Reload button instead of hanging. The usual causes are no internet, an old
+  cached copy (hard reload, or reopen the home-screen app), or a browser that
+  blocks cookies.
+- **Browser blocks cookies / in-app browsers (WhatsApp, Instagram)**: storage is
+  optional now. The app falls back to memory and shows "Cookies are blocked in
+  this browser…" on the sign-in screen; sign-in works but is not remembered after
+  the tab closes. For daily use open the site in Safari and allow cookies.
+- **Home-screen app shows an old build**: reopen it while online; if it persists,
+  delete the home-screen icon and add it again.
 
 ## Manual acceptance test on the iPhone
 
