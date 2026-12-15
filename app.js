@@ -796,13 +796,29 @@
     const isRound = svc ? svc.billing_type === "per_round" : String(s.billing_type || "") === "per_round";
     const inc = Math.max(1, num(svc && svc.increment_quantity) || 1);
     const unit = (svc && svc.unit_label) || (isRound ? "rounds" : "minutes");
+    const halfPrice = num(svc && svc.half_duration_price_paise);
+    const allowHalf = !isRound && !!svc && svc.allow_half_duration === true &&
+      halfPrice > 0 && inc % 2 === 0;
+    const halfUnits = allowHalf ? inc / 2 : 0;
     const rule = svc
-      ? `<p class="small muted" style="margin:-4px 0 10px">${money(svc.base_price_paise)} per ${esc(String(inc))} ${esc(unit)}. The server charges the exact amount.</p>`
+      ? `<p class="small muted" style="margin:-4px 0 10px">${allowHalf
+          ? `${money(halfPrice)} for ${halfUnits} ${esc(unit)}, or ${money(svc.base_price_paise)} per ${esc(String(inc))} ${esc(unit)}.`
+          : `${money(svc.base_price_paise)} per ${esc(String(inc))} ${esc(unit)}.`} The server charges the exact amount.</p>`
+      : "";
+    const halfChoice = allowHalf
+      ? `<div class="field">
+          <label>Block</label>
+          <div class="seg" id="extPreset">
+            <button type="button" data-qty="${halfUnits}">${halfUnits} ${esc(unit)} · ${money(halfPrice)}</button>
+            <button type="button" class="on" data-qty="${inc}">${inc} ${esc(unit)} · ${money(svc.base_price_paise)}</button>
+          </div>
+        </div>`
       : "";
     openSheet(`Extend ${s.service_name || "session"}`, `
+      ${halfChoice}
       <div class="field">
         <label>${isRound ? "Extra rounds" : "Extra minutes"} (paid before it is added)</label>
-        <input class="input" id="extAmount" type="number" inputmode="numeric" min="${esc(String(inc))}" step="${esc(String(inc))}" value="${esc(String(inc))}" />
+        <input class="input" id="extAmount" type="number" inputmode="numeric" min="${esc(String(halfUnits || inc))}" step="${esc(String(halfUnits || inc))}" value="${esc(String(inc))}" />
       </div>
       ${rule}
       <div class="field">
@@ -813,8 +829,16 @@
         </div>
       </div>
       <div class="field"><label>UPI reference (optional)</label><input class="input" id="extUpi" placeholder="Optional" /></div>
-      <button class="btn primary block big" data-act="sess-extend-confirm" data-id="${esc(sessionId)}" data-round="${isRound ? "1" : "0"}">Add time</button>
+      <button class="btn primary block big" data-act="sess-extend-confirm" data-id="${esc(sessionId)}" data-round="${isRound ? "1" : "0"}" data-inc="${esc(String(inc))}" data-half="${esc(String(halfUnits))}" data-price="${esc(String(num(svc && svc.base_price_paise)))}" data-half-price="${esc(String(halfPrice))}">Add time</button>
     `);
+    document.querySelectorAll("#extPreset button").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.querySelectorAll("#extPreset button").forEach((x) => x.classList.remove("on"));
+        b.classList.add("on");
+        const inp = $("#extAmount");
+        if (inp) inp.value = b.dataset.qty;
+      });
+    });
     document.querySelectorAll("#extMethod button").forEach((b) => {
       b.addEventListener("click", () => {
         document.querySelectorAll("#extMethod button").forEach((x) => x.classList.remove("on"));
@@ -823,12 +847,19 @@
     });
   }
 
-  async function extendConfirm(id, isRound) {
+  async function extendConfirm(id, isRound, rule) {
     const amount = Number(($("#extAmount") || {}).value || 0);
     const methodBtn = document.querySelector("#extMethod button.on");
     const method = methodBtn ? methodBtn.dataset.method : "cash";
     const upi = (($("#extUpi") || {}).value || "").trim();
+    const inc = Math.max(1, Number(rule && rule.inc) || 1);
+    const half = Number(rule && rule.half) || 0;
+    const isHalf = !isRound && half > 0 && amount === half;
     if (!amount || amount < 1) { toast("Enter a valid amount", true); return; }
+    if (!isHalf && amount % inc !== 0) {
+      toast(half > 0 ? `Enter ${half} minutes or a multiple of ${inc}` : `Enter a multiple of ${inc}`, true);
+      return;
+    }
     state.busy = true;
     try {
       await rpc("extend_session_with_payment", {
@@ -850,7 +881,25 @@
   /* new booking                                                         */
   /* ------------------------------------------------------------------ */
   function blankDraft() {
-    return { customer: null, lines: [], method: "cash", upi: "", discountPaise: 0, offers: [], entitlementId: null };
+    return {
+      customer: null, lines: [], method: "cash", upi: "", discountPaise: 0,
+      offers: [], entitlementId: null, search: "", newName: "", newMobile: "",
+    };
+  }
+
+  /** Rate line for a service, including the half-duration price when enabled. */
+  function rateLabel(svc) {
+    const base = money(svc.base_price_paise);
+    const unit = svc.unit_label || "";
+    const min = Math.max(1, Number(svc.min_quantity) || 1);
+    const inc = Math.max(1, Number(svc.increment_quantity) || 1);
+    const half = Number(svc.half_duration_price_paise || 0);
+    if (svc.billing_type === "per_session") return base + " / session";
+    if (svc.billing_type === "per_round") return base + " / " + inc + " " + unit;
+    if (svc.allow_half_duration && half > 0 && min % 2 === 0 && min / 2 !== min) {
+      return money(half) + " / " + (min / 2) + " " + unit + " · " + base + " / " + min + " " + unit;
+    }
+    return base + " / " + inc + " " + unit;
   }
 
   async function loadBook() {
@@ -892,22 +941,19 @@
         ${d.customer ? `
           <div class="row" style="border:0;padding-top:0">
             <div class="grow"><div class="title">${esc(d.customer.name)}</div>
-              <div class="meta">${esc(d.customer.mobile)}${d.customer.address ? " · " + esc(d.customer.address) : ""}</div></div>
+              <div class="meta">${esc(d.customer.mobile)}</div></div>
             <button class="btn small" data-act="draft-clear-customer">Change</button>
           </div>` : `
-          <div class="inline">
-            <input class="input" id="custSearch" placeholder="Search name or mobile" autocomplete="off" />
-            <button class="btn fixed" data-act="cust-search">Search</button>
+          <div class="field">
+            <label>Search name or mobile</label>
+            <input class="input" id="custSearch" value="${esc(d.search || "")}" placeholder="Start typing a name or mobile" autocomplete="off" />
+            <div id="custResults" class="search-list"></div>
           </div>
-          <div id="custResults" class="search-list"></div>
           <div class="divider"></div>
-          <details>
-            <summary class="small muted" style="cursor:pointer;margin:8px 0">New customer</summary>
-            <div class="field" style="margin-top:8px"><label>Name</label><input class="input" id="newCustName" /></div>
-            <div class="field"><label>Mobile</label><input class="input" id="newCustMobile" type="tel" inputmode="numeric" /></div>
-            <div class="field"><label>Address (optional)</label><input class="input" id="newCustAddress" /></div>
-            <button class="btn" data-act="cust-create">Save customer</button>
-          </details>`}
+          <div class="small muted" style="margin:8px 0 6px"><b>New customer</b></div>
+          <div class="field"><label>Full name</label><input class="input" id="newCustName" value="${esc(d.newName || "")}" /></div>
+          <div class="field"><label>Mobile</label><input class="input" id="newCustMobile" type="tel" inputmode="numeric" value="${esc(d.newMobile || "")}" /></div>
+          <p class="small muted" style="margin:0">Fill name and mobile and continue below. The customer is saved when you confirm the booking.</p>`}
       </div>
 
       ${d.offers && d.offers.length ? `<div class="banner info">
@@ -928,7 +974,7 @@
         ${(d.lines || []).map((l, i) => lineEditor(l, i)).join("") || `<div class="empty small">Add a game to begin.</div>`}
         <select class="select" id="addService" style="margin-top:8px">
           <option value="">Add a game…</option>
-          ${state.services.filter((s) => s.active).map((s) => `<option value="${esc(s.id)}">${esc(s.name)} — ${money(s.base_price_paise)} / ${esc(s.increment_quantity || 1)} ${esc(s.unit_label || "")}</option>`).join("")}
+          ${state.services.filter((s) => s.active).map((s) => `<option value="${esc(s.id)}">${esc(s.name)} — ${esc(rateLabel(s))}</option>`).join("")}
         </select>
         <button class="btn block" style="margin-top:8px" data-act="draft-add-line">Add game</button>
       </div>
@@ -939,6 +985,7 @@
           <div class="seg" id="payMethod">
             <button type="button" class="${d.method === "cash" ? "on" : ""}" data-method="cash">Cash</button>
             <button type="button" class="${d.method === "upi" ? "on" : ""}" data-method="upi">UPI</button>
+            <button type="button" class="${d.method === "not_paid" ? "on" : ""}" data-method="not_paid">Not paid</button>
           </div>
         </div>
         <div class="field" id="upiWrap" style="${d.method === "upi" ? "" : "display:none"}">
@@ -952,10 +999,12 @@
           <div class="kv"><span class="k">Subtotal</span><span class="v" id="tSub">${money(t.subtotal)}</span></div>
           <div class="kv" id="tDiscRow" style="${t.discount ? "" : "display:none"}"><span class="k">Discount</span><span class="v neg" id="tDisc">- ${money(t.discount)}</span></div>
           <div class="kv" id="tTaxRow" style="${t.tax ? "" : "display:none"}"><span class="k">Tax</span><span class="v" id="tTax">${money(t.tax)}</span></div>
-          <div class="kv big"><span class="k">Collect</span><span class="v" id="tTotal">${money(t.total)}</span></div>
+          <div class="kv big"><span class="k">Total</span><span class="v" id="tTotal">${money(t.total)}</span></div>
         </div>
-        <button class="btn primary block big" style="margin-top:12px" data-act="draft-pay" ${d.customer && d.lines.length ? "" : "disabled"}>Collect and create booking</button>
-        <p class="small muted" style="margin:8px 0 0">The server recalculates every price and validates the full payment; this total is a preview.</p>
+        <button class="btn primary block big" style="margin-top:12px" id="payBtn" data-act="draft-pay" ${d.lines.length ? "" : "disabled"}>${d.method === "not_paid" ? "Confirm booking" : "Collect and create booking"}</button>
+        <p class="small muted" id="payNote" style="margin:8px 0 0">${d.method === "not_paid"
+          ? "Booking is confirmed without payment. Collect the amount later from the booking."
+          : "The server recalculates every price and validates the payment; this total is a preview."}</p>
       </div>`;
   }
 
@@ -964,14 +1013,33 @@
     if (!svc) return "";
     const qty = Number(line.quantity) || 1;
     const inc = Math.max(1, Number(svc.increment_quantity) || 1);
+    const min = Math.max(1, Number(svc.min_quantity) || 1);
+    const unit = svc.unit_label || "";
+    const halfPrice = Number(svc.half_duration_price_paise || 0);
+    const halfEligible = svc.billing_type !== "per_session" && svc.billing_type !== "per_round" &&
+      svc.allow_half_duration && halfPrice > 0 && min % 2 === 0 && min / 2 !== min;
+    const halfQty = min / 2;
+    const isHalf = halfEligible && qty === halfQty;
     const stationOptions = state.stations
       .filter((st) => st.service_id === svc.id || !st.service_id)
       .map((st) => `<option value="${esc(st.id)}" ${line.stationId === st.id ? "selected" : ""}>${esc(st.name)}</option>`).join("");
     const stepper = svc.billing_type === "per_session"
-      ? `<div class="stepper"><span style="min-width:auto;padding:0 14px">1 ${esc(svc.unit_label || "session")}</span></div>`
-      : `<div class="stepper">
+      ? `<div class="stepper"><span style="min-width:auto;padding:0 14px">1 ${esc(unit || "session")}</span></div>`
+      : halfEligible
+        ? `<div class="duration-wrap">
+            <div class="seg mini">
+              <button type="button" class="${isHalf ? "on" : ""}" data-act="draft-set-qty" data-i="${i}" data-qty="${halfQty}">${halfQty} ${esc(unit)} · ${money(halfPrice)}</button>
+              <button type="button" class="${isHalf ? "" : "on"}" data-act="draft-set-qty" data-i="${i}" data-qty="${min}">${min} ${esc(unit)} · ${money(svc.base_price_paise)}</button>
+            </div>
+            ${isHalf ? "" : `<div class="stepper">
+              <button data-act="draft-qty" data-i="${i}" data-delta="${-inc}">−</button>
+              <span>${qty} ${esc(unit)}</span>
+              <button data-act="draft-qty" data-i="${i}" data-delta="${inc}">+</button>
+            </div>`}
+          </div>`
+        : `<div class="stepper">
             <button data-act="draft-qty" data-i="${i}" data-delta="${-inc}">−</button>
-            <span>${qty} ${esc(svc.unit_label || "")}</span>
+            <span>${qty} ${esc(unit)}</span>
             <button data-act="draft-qty" data-i="${i}" data-delta="${inc}">+</button>
           </div>`;
     return `
@@ -987,31 +1055,43 @@
   }
 
   async function customerSearch() {
-    const q = (($("#custSearch") || {}).value || "").trim();
-    if (!q) return;
+    const q = (($("#custSearch") || {}).value || (state.draft && state.draft.search) || "").trim();
+    const box = $("#custResults");
+    if (q.length < 2) { if (box) box.innerHTML = ""; return; }
     try {
       state.searchResults = await rpc("search_customers", { p_query: q, p_limit: 15 }) || [];
     } catch (e) { toast(e.message, true); return; }
-    const box = $("#custResults");
     if (!box) return;
     box.innerHTML = state.searchResults.length ? state.searchResults.map((c) => `
       <button class="row" data-act="cust-pick" data-id="${esc(c.id)}">
         <div class="grow"><div class="title">${esc(c.name)}</div><div class="meta">${esc(c.mobile)}</div></div>
-      </button>`).join("") : `<div class="small muted" style="padding:8px 0">No match. Add a new customer below.</div>`;
+      </button>`).join("") : `<div class="small muted" style="padding:8px 0">No previous customer matches. Add them below.</div>`;
   }
 
-  async function customerCreate() {
-    const name = (($("#newCustName") || {}).value || "").trim();
-    const mobile = (($("#newCustMobile") || {}).value || "").trim();
-    const address = (($("#newCustAddress") || {}).value || "").trim();
-    if (!name || !mobile) { toast("Name and mobile are required", true); return; }
+  function digitsOf(s) { return String(s || "").replace(/\D/g, ""); }
+
+  /** Selected customer, or save/reuse the new customer typed into the form. */
+  async function ensureCustomer() {
+    const d = state.draft || (state.draft = blankDraft());
+    if (d.customer) return d.customer;
+    const nameEl = $("#newCustName");
+    const mobileEl = $("#newCustMobile");
+    const name = String(d.newName || (nameEl && nameEl.value) || "").trim();
+    const mobile = digitsOf(d.newMobile || (mobileEl && mobileEl.value) || "");
+    if (!name || mobile.length < 10) {
+      throw new Error("Select a customer, or enter a new name and 10-digit mobile");
+    }
+    let match = null;
     try {
-      const c = await rpc("create_customer", { p_name: name, p_mobile: mobile, p_address: address });
-      state.draft.customer = c;
-      toast("Customer saved");
-      render();
-      loadOffersFor(c.id);
-    } catch (e) { toast(e.message, true); }
+      const found = await rpc("search_customers", { p_query: mobile, p_limit: 15 }) || [];
+      match = found.find((c) => digitsOf(c.mobile) === mobile) || null;
+    } catch { /* fall through to create; the server reports duplicates */ }
+    const c = match || await rpc("create_customer", { p_name: name, p_mobile: mobile, p_address: null });
+    d.customer = c;
+    d.search = "";
+    d.newName = "";
+    d.newMobile = "";
+    return c;
   }
 
   async function loadOffersFor(customerId) {
@@ -1043,10 +1123,13 @@
 
   async function submitBooking() {
     const d = state.draft;
-    if (!d || !d.customer || !d.lines.length) { toast("Customer and at least one game are required", true); return; }
-    if (isIOS && !confirm("Collect the full amount before confirming?")) return;
+    if (!d || !d.lines.length) { toast("Add at least one game", true); return; }
+    if (state.busy) return;
     state.busy = true;
     try {
+      const customer = await ensureCustomer();
+      const payLater = d.method === "not_paid";
+      if (isIOS && !confirm(payLater ? "Confirm this booking without payment?" : "Collect the full amount before confirming?")) return;
       const t = draftTotal();
       const discount = Math.max(0, Number(d.discountPaise) || 0);
       const items = d.lines.map((l) => {
@@ -1056,7 +1139,7 @@
       });
       const result = await rpc("create_booking_and_collect_payment", {
         p_request_id: uuid(),
-        p_customer_id: d.customer.id,
+        p_customer_id: customer.id,
         p_items: items,
         p_payment_method: d.method,
         p_upi_reference: d.method === "upi" ? (d.upi || "") : "",
@@ -1064,7 +1147,9 @@
         ...(d.entitlementId ? { p_entitlement_id: d.entitlementId } : {}),
       });
       state.draft = blankDraft();
-      toast("Booking created · " + money((result && result.booking && result.booking.total_paise) || t.total));
+      toast(payLater
+        ? "Booking created without payment · collect " + money((result && result.booking && result.booking.total_paise) || t.total)
+        : "Booking created · " + money((result && result.booking && result.booking.total_paise) || t.total));
       const bookingId = result && result.booking && result.booking.id;
       if (bookingId) { await openBooking(bookingId); } else { go("sessions"); }
     } catch (e) { toast(e.message, true); }
@@ -1384,7 +1469,7 @@
         <div class="card-title">Services <span class="sub">Tap a price to change it</span></div>
         ${c.services.map((s) => `<div class="row" style="border:0;padding:9px 0">
           <div class="grow"><div class="title">${esc(s.name)} ${s.active ? "" : `<span class="chip">inactive</span>`}</div>
-            <div class="meta">${esc(s.billing_type)} · ${esc(s.increment_quantity)} ${esc(s.unit_label || "")}</div></div>
+            <div class="meta">${esc(rateLabel(s))}</div></div>
           <button class="btn small" data-act="edit-price" data-id="${esc(s.id)}" data-price="${num(s.base_price_paise)}" data-name="${esc(s.name)}">${money(s.base_price_paise)}</button>
           <button class="btn small" data-act="toggle-service" data-id="${esc(s.id)}" data-active="${s.active ? "1" : "0"}">${s.active ? "Off" : "On"}</button>
         </div>`).join("")}
@@ -1530,25 +1615,60 @@
     if (act === "sessions-filter") { state.sessionFilter = el.dataset.filter; state.view = "sessions"; if (!state.board.length) await loadSessions(); else render(); return; }
     if (act === "sess-start" || act === "sess-pause" || act === "sess-resume" || act === "sess-end") { await sessionAction(act, id); return; }
     if (act === "sess-extend") { openExtend(id); return; }
-    if (act === "sess-extend-confirm") { await extendConfirm(id, el.dataset.round === "1"); return; }
-    if (act === "close-sheet") { closeSheet(); return; }
-    if (act === "cust-search") { await customerSearch(); return; }
-    if (act === "cust-pick") {
-      const c = state.searchResults.find((x) => x.id === id);
-      if (c) { state.draft.customer = c; render(); loadOffersFor(c.id); }
+    if (act === "sess-extend-confirm") {
+      await extendConfirm(id, el.dataset.round === "1", {
+        inc: el.dataset.inc, half: el.dataset.half,
+        price: el.dataset.price, halfPrice: el.dataset.halfPrice,
+      });
       return;
     }
-    if (act === "cust-create") { await customerCreate(); return; }
-    if (act === "draft-clear-customer") { state.draft.customer = null; render(); return; }
+    if (act === "close-sheet") { closeSheet(); return; }
+    if (act === "cust-pick") {
+      const c = (state.searchResults || []).find((x) => x.id === id);
+      if (c && state.draft) {
+        state.draft.customer = c;
+        state.draft.search = "";
+        state.draft.newName = "";
+        state.draft.newMobile = "";
+        state.searchResults = [];
+        render();
+        loadOffersFor(c.id);
+      }
+      return;
+    }
+    if (act === "draft-clear-customer") {
+      if (state.draft) {
+        state.draft.customer = null;
+        state.draft.offers = [];
+        state.draft.entitlementId = null;
+        state.draft.search = "";
+        state.draft.newName = "";
+        state.draft.newMobile = "";
+      }
+      state.searchResults = [];
+      render(); return;
+    }
     if (act === "draft-add-line") { addDraftLine(); return; }
+    if (act === "draft-set-qty") {
+      const i = Number(el.dataset.i); const d = state.draft.lines[i];
+      const qty = Number(el.dataset.qty);
+      if (!d || !qty) return;
+      d.quantity = qty;
+      render(); return;
+    }
     if (act === "draft-qty") {
       const i = Number(el.dataset.i); const d = state.draft.lines[i];
       const svc = state.services.find((s) => s.id === d.serviceId);
       if (!d || !svc) return;
       if (svc.billing_type === "per_session") return;
       const min = Math.max(1, Number(svc.min_quantity) || 1);
-      const next = Math.max(min, Number(d.quantity) + Number(el.dataset.delta));
-      d.quantity = Math.min(next, 100000);
+      const inc = Math.max(1, Number(svc.increment_quantity) || 1);
+      const cur = Number(d.quantity) || min;
+      const next = Math.max(min, cur + Number(el.dataset.delta));
+      // Step over the half block: from half -> full block, and full -> next block.
+      const halfQty = min % 2 === 0 ? min / 2 : 0;
+      const snapped = (halfQty && cur === halfQty && Number(el.dataset.delta) > 0) ? min : next;
+      d.quantity = Math.min(snapped, 100000);
       render(); return;
     }
     if (act === "draft-remove") { state.draft.lines.splice(Number(el.dataset.i), 1); render(); return; }
@@ -1590,9 +1710,18 @@
       state.draft.discountPaise = Math.round(Number(el.value || 0) * 100);
       refreshBookTotals();
     }
-    if (el.id === "custSearch" && el.value.trim().length >= 2) {
+    if (el.id === "newCustName" && state.draft) state.draft.newName = el.value;
+    if (el.id === "newCustMobile" && state.draft) state.draft.newMobile = el.value;
+    if (el.id === "custSearch" && state.draft) {
+      state.draft.search = el.value;
       clearTimeout(customerSearch._t);
-      customerSearch._t = setTimeout(customerSearch, 350);
+      if (el.value.trim().length < 2) {
+        state.searchResults = [];
+        const box = $("#custResults");
+        if (box) box.innerHTML = "";
+      } else {
+        customerSearch._t = setTimeout(customerSearch, 350);
+      }
     }
   });
 
@@ -1615,6 +1744,14 @@
       state.draft.method = seg.dataset.method;
       const wrap = $("#upiWrap");
       if (wrap) wrap.style.display = seg.dataset.method === "upi" ? "" : "none";
+      const btn = $("#payBtn");
+      if (btn) btn.textContent = seg.dataset.method === "not_paid" ? "Confirm booking" : "Collect and create booking";
+      const note = $("#payNote");
+      if (note) {
+        note.textContent = seg.dataset.method === "not_paid"
+          ? "Booking is confirmed without payment. Collect the amount later from the booking."
+          : "The server recalculates every price and validates the payment; this total is a preview.";
+      }
     }
   });
   document.addEventListener("input", (e) => {
