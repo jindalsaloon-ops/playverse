@@ -55,6 +55,7 @@
     report: null,
     catalogue: null,
     sessionFilter: "all",
+    bookingFilter: "all",
     draft: null,
     modal: false,
     polling: false,
@@ -388,7 +389,10 @@
         rpc("heartbeat_device", { p_device_id: state.deviceId }).catch(() => {});
       }
       // Server-side clock: also runs by pg_cron; calling it keeps the screen instant.
-      rpc("auto_close_expired_sessions", {}).catch(() => {});
+      await Promise.all([
+        rpc("auto_close_expired_sessions", {}).catch(() => {}),
+        rpc("auto_cancel_unstarted_bookings", {}).catch(() => {}),
+      ]);
       const events = await rpc("get_events_since", { p_last_event_id: state.lastEventId, p_limit: 200 }).catch(() => []);
       if (Array.isArray(events) && events.length) {
         const newest = Number(events[events.length - 1].id || 0);
@@ -635,6 +639,9 @@
     const t = d.today || {};
     const s = d.sessions || {};
     const recent = d.recent_bookings || [];
+    const pend = d.pending || {};
+    const pendingAmt = Number(pend.amount_paise || 0);
+    const pendingCount = Number(pend.count || 0);
     return `
       <div class="grid four">
         <div class="kpi"><div class="label">Today's collection</div><div class="value">${money(t.collection_paise)}</div>
@@ -646,6 +653,13 @@
         <div class="kpi tap" data-act="sessions-filter" data-filter="soon"><div class="label">Expiring soon</div><div class="value">${num(s.expiring_soon)}</div>
           <div class="small muted">${num(s.expired)} expired</div></div>
       </div>
+
+      ${pendingCount > 0 ? `
+      <div class="kpi tap" data-act="nav" data-view="bookings" data-filter="pending" style="margin-top:12px">
+        <div class="label">Pending collection</div>
+        <div class="value neg">${money(pendingAmt)}</div>
+        <div class="small muted">${num(pendingCount)} booking${pendingCount === 1 ? "" : "s"} still owe money — tap to collect</div>
+      </div>` : ""}
 
       <div class="grid two" style="margin-top:12px">
         <button class="btn primary big block" data-act="nav" data-view="book">New booking</button>
@@ -1057,7 +1071,7 @@
   async function customerSearch() {
     const q = (($("#custSearch") || {}).value || (state.draft && state.draft.search) || "").trim();
     const box = $("#custResults");
-    if (q.length < 2) { if (box) box.innerHTML = ""; return; }
+    if (q.length < 1) { if (box) box.innerHTML = ""; return; }
     try {
       state.searchResults = await rpc("search_customers", { p_query: q, p_limit: 15 }) || [];
     } catch (e) { toast(e.message, true); return; }
@@ -1160,16 +1174,42 @@
   /* bookings                                                            */
   /* ------------------------------------------------------------------ */
   function renderBookings() {
-    return `<div class="card tight">
-      ${state.bookings.length ? state.bookings.map((b) => `
-        <button class="row" data-act="open-booking" data-id="${esc(b.booking_id)}">
-          <div class="grow">
-            <div class="title">${esc(b.customer_name)} <span class="muted small">#${esc(b.booking_number)}</span></div>
-            <div class="meta">${esc(fmtDayShort(b.created_at))} ${esc(fmtTime(b.created_at))} · ${chip(b.status)}${b.invoice_id ? " · invoiced" : ""}</div>
-          </div>
-          <div class="amt">${money(b.total_paise)}</div>
-        </button>`).join("") : `<div class="empty"><div class="e-title">No bookings yet</div><div>Start with New booking.</div></div>`}
-    </div>`;
+    const filter = state.bookingFilter || "all";
+    let rows = state.bookings || [];
+    if (filter === "open") rows = rows.filter((b) => ["pending_payment", "confirmed", "in_progress"].includes(b.status));
+    if (filter === "pending") rows = rows.filter((b) =>
+      b.status !== "cancelled" && Number(b.balance_paise || 0) > 0);
+    if (filter === "completed") rows = rows.filter((b) => b.status === "completed");
+    if (filter === "cancelled") rows = rows.filter((b) => b.status === "cancelled");
+    const counts = {
+      all: (state.bookings || []).length,
+      open: (state.bookings || []).filter((b) => ["pending_payment", "confirmed", "in_progress"].includes(b.status)).length,
+      pending: (state.bookings || []).filter((b) =>
+        b.status !== "cancelled" && Number(b.balance_paise || 0) > 0).length,
+      completed: (state.bookings || []).filter((b) => b.status === "completed").length,
+      cancelled: (state.bookings || []).filter((b) => b.status === "cancelled").length,
+    };
+    return `
+      <div class="pill-row">
+        ${["all", "open", "pending", "completed", "cancelled"].map((f) => `
+          <button class="pill ${filter === f ? "on" : ""}" data-act="booking-filter" data-filter="${f}">
+            ${f.charAt(0).toUpperCase() + f.slice(1)} (${counts[f]})</button>`).join("")}
+      </div>
+      <div style="height:12px"></div>
+      <div class="card tight">
+        ${rows.length ? rows.map((b) => {
+          const due = Number(b.balance_paise || 0);
+          return `
+          <button class="row" data-act="open-booking" data-id="${esc(b.booking_id)}">
+            <div class="grow">
+              <div class="title">${esc(b.customer_name)} <span class="muted small">#${esc(b.booking_number)}</span></div>
+              <div class="meta">${esc(fmtDayShort(b.created_at))} ${esc(fmtTime(b.created_at))} · ${chip(b.status)}${b.invoice_id ? " · invoiced" : ""}${due > 0 ? " · <span class='neg'>" + money(due) + " due</span>" : ""}</div>
+            </div>
+            <div class="amt">${money(b.total_paise)}</div>
+          </button>`;}).join("") : ((state.bookings || []).length
+            ? `<div class="empty"><div class="e-title">Nothing in this filter</div><div>Switch to All to see every booking.</div></div>`
+            : `<div class="empty"><div class="e-title">No bookings yet</div><div>Start with New booking.</div></div>`)}
+      </div>`;
   }
 
   async function openBooking(id) {
@@ -1500,13 +1540,15 @@
         <div class="check"><input type="checkbox" id="setTax" ${s.tax_enabled ? "checked" : ""} /><label for="setTax">Tax enabled</label></div>
         <div class="field"><label>Tax percent</label><input class="input" id="setTaxPct" type="number" step="0.01" min="0" value="${esc(s.tax_percent || 0)}" /></div>
         <div class="check"><input type="checkbox" id="setAutoClose" ${s.auto_close_expired === false ? "" : "checked"} /><label for="setAutoClose">Auto-close expired games and finalise the invoice</label></div>
+        <div class="field"><label>Auto-cancel unstarted bookings after (minutes, 0 = off)</label><input class="input" id="setAutoCancel" type="number" min="0" step="1" value="${esc(s.auto_cancel_unstarted_minutes ?? 15)}" /></div>
         <button class="btn primary block big" style="margin-top:10px" data-act="save-settings">Save settings</button>
       </div>
-      <div class="banner info small">Auto-close runs on the server every minute, so it still happens when this tab or the Android app is closed. Turn it off to require a manual End.</div>
+      <div class="banner info small">Auto-close runs on the server every minute, so it still happens when this tab or the Android app is closed. Turn it off to require a manual End. Unstarted bookings are cancelled and already-paid amounts are refunded automatically after the chosen minutes.</div>
     `;
   }
 
   async function saveSettings() {
+    const minutesRaw = String(val("#setAutoCancel")).trim();
     const fields = {
       invoice_prefix: val("#setPrefix"),
       phone: val("#setPhone"),
@@ -1515,6 +1557,10 @@
       tax_enabled: !!($("#setTax") && $("#setTax").checked),
       tax_percent: Number(val("#setTaxPct") || 0),
       auto_close_expired: !!($("#setAutoClose") && $("#setAutoClose").checked),
+      // Blank keeps the documented default; 0 turns the rule off.
+      auto_cancel_unstarted_minutes: minutesRaw === ""
+        ? 15
+        : Math.max(0, Math.floor(Number(minutesRaw) || 0)),
     };
     try {
       state.settings = await rpc("update_business_settings", { p_fields: fields });
@@ -1611,7 +1657,12 @@
     if (!el) return;
     const act = el.dataset.act;
     const id = el.dataset.id;
-    if (act === "nav") { e.preventDefault(); go(el.dataset.view); return; }
+    if (act === "nav") {
+      e.preventDefault();
+      if (el.dataset.view === "bookings") state.bookingFilter = el.dataset.filter || "all";
+      go(el.dataset.view);
+      return;
+    }
     if (act === "sessions-filter") { state.sessionFilter = el.dataset.filter; state.view = "sessions"; if (!state.board.length) await loadSessions(); else render(); return; }
     if (act === "sess-start" || act === "sess-pause" || act === "sess-resume" || act === "sess-end") { await sessionAction(act, id); return; }
     if (act === "sess-extend") { openExtend(id); return; }
@@ -1680,6 +1731,7 @@
     }
     if (act === "draft-pay") { await submitBooking(); return; }
     if (act === "open-booking") { await openBooking(id); return; }
+    if (act === "booking-filter") { state.bookingFilter = el.dataset.filter; render(); return; }
     if (act === "open-invoice") { await openInvoice(id); return; }
     if (act === "record-payment") { openPayment(id, Number(el.dataset.due || 0)); return; }
     if (act === "record-payment-confirm") { await recordPaymentConfirm(id); return; }
@@ -1715,12 +1767,12 @@
     if (el.id === "custSearch" && state.draft) {
       state.draft.search = el.value;
       clearTimeout(customerSearch._t);
-      if (el.value.trim().length < 2) {
+      if (el.value.trim().length < 1) {
         state.searchResults = [];
         const box = $("#custResults");
         if (box) box.innerHTML = "";
       } else {
-        customerSearch._t = setTimeout(customerSearch, 350);
+        customerSearch._t = setTimeout(customerSearch, 200);
       }
     }
   });

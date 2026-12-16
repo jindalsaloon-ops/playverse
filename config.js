@@ -7,7 +7,7 @@
 window.PLAYVERSE_CONFIG = {
   SUPABASE_URL: "https://vurbjqkgunkgudaermil.supabase.co",
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_Va7Xpv96Im87rymwfkmkug_aozthYQN",
-  APP_VERSION: "web-1.2.0",
+  APP_VERSION: "web-1.3.1",
   // How often the app refreshes while open (milliseconds).
   POLL_MS: 10000
 };

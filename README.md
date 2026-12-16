@@ -12,8 +12,10 @@ the publishable key, Supabase Auth, RLS and the existing RPCs only.
   sessions, recent bookings, refunds.
 - Sessions board with live timers and Start / Pause / Resume / End / Extend
   (paid extension) actions.
-- New booking: customer search/create, multiple games, duration/rounds, station,
-  eligible offer, cash/UPI, discount, full payment.
+- New booking: customer search/create with live autocomplete on name or mobile
+  (no address field), multiple games, half/full duration blocks where the
+  service allows it, duration/rounds, station, eligible offer, cash/UPI/**Not
+  paid** (pay after play), discount.
 - Bookings list + booking detail, record a payment, finalize the invoice.
 - Invoices list + receipt view, browser print, archived PDF download, share text.
 - Reports by date range.
@@ -25,11 +27,12 @@ the publishable key, Supabase Auth, RLS and the existing RPCs only.
 - Bluetooth thermal printing. The browser cannot drive the Android Print Host.
   Finalize the invoice here, then print from the Android device, or use
   **Print receipt** / **Download PDF**.
-- Background push notifications that reliably wake an iPhone. iOS supports web
-  push only for home-screen web apps, and delivery is best-effort. The app asks
-  for notification permission and shows local alerts while it is running; the
-  server-side auto-close in `20261214100000_auto_close_expired.sql` is what
-  guarantees the game actually closes even with every device asleep.
+- Background notifications while the app/tab is closed. Browsers only deliver
+  web notifications while the page or service worker is alive, and this app has
+  no push server. The Android 0.1.6 app schedules exact alarms per running
+  session instead. On the web, the server-side auto-close in
+  `20261214100000_auto_close_expired.sql` still closes the game on time with
+  every device asleep.
 - Offline writes. It keeps the shell cached so it opens offline, but every
   booking/payment/timer change needs the network. The sync chip says **Offline**.
 
@@ -113,7 +116,7 @@ up the new build. Bump `APP_VERSION` (in `config.js`) and the `VERSION` constant
 (in `sw.js`) when you publish, so old caches are cleared on activation. The asset
 links in `index.html` carry a `?v=` stamp; raise it together with the version to
 bypass the GitHub Pages CDN immediately. This deployment is
-**web-1.1.1 / pv-web-1.1.1 (assets `?v=111`)**.
+**web-1.3.1 / pv-web-1.3.1 (assets `?v=131`)**.
 
 ## Troubleshooting
 
@@ -133,8 +136,13 @@ bypass the GitHub Pages CDN immediately. This deployment is
 1. Sign in as the owner; the dashboard shows today's numbers.
 2. Open **Sessions**, start a session, confirm the timer moves.
 3. Confirm the same session and timer appear on the Android device.
-4. Extend it; confirm the extra minutes are charged and the deadline moves.
-5. Create a booking here; confirm it appears on Android.
+4. Extend it (full block or half block where offered); confirm the extra
+   minutes are charged and the deadline moves.
+5. Create a booking here: type 2+ characters of a name or mobile to see
+   previous customers; there is no address field and no separate "Add and
+   continue" step. Confirm it appears on Android. Try **Not paid**: the booking
+   is confirmed with a balance due, can be started, and **Record payment** on
+   the booking collects it later.
 6. Let a short session expire with this tab closed; within ~1 minute it should
    read **completed** and the invoice should exist (server pg_cron).
 7. Open the invoice, **Print receipt** and **Download PDF**.
